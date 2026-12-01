@@ -37,6 +37,12 @@ class VREXPANSIONEXTENSIONS_API AVREPawn : public APawn
 public:
 	AVREPawn(const FObjectInitializer& ObjectInitializer = FObjectInitializer::Get());
 
+	virtual void PostLoad() override;
+
+#if WITH_EDITOR
+	virtual void PostCDOCompiled(const FPostCDOCompiledContext& Context) override;
+#endif
+
 	virtual void PostInitializeComponents() override;
 	virtual void PossessedBy(AController* NewController) override;
 	virtual void OnRep_Controller() override;
@@ -167,6 +173,8 @@ public:
 	static FName MeshComponentName;
 
 private:
+	void ResolveMeshComponentReference();
+
 	UPROPERTY(Transient)
 	uint8 LastProcessedTeleportSequence = 0;
 

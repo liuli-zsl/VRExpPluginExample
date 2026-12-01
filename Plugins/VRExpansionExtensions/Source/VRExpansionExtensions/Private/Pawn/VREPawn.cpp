@@ -60,13 +60,13 @@ AVREPawn::AVREPawn(const FObjectInitializer& ObjectInitializer)
 	if (Mesh)
 	{
 		Mesh->SetupAttachment(ParentRelativeAttachment ? ParentRelativeAttachment : VRProxyComponent ? VRProxyComponent : NetSmoother);
-		Mesh->bEditableWhenInherited = true;
 		Mesh->AlwaysLoadOnClient = true;
 		Mesh->AlwaysLoadOnServer = true;
 		Mesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 		Mesh->SetGenerateOverlapEvents(false);
 		Mesh->SetCanEverAffectNavigation(false);
 	}
+	ResolveMeshComponentReference();
 
 	LeftMotionController = CreateDefaultSubobject<UGripMotionControllerComponent>(AVREPawn::LeftMotionControllerComponentName);
 	if (LeftMotionController)
@@ -85,10 +85,41 @@ AVREPawn::AVREPawn(const FObjectInitializer& ObjectInitializer)
 	OffsetComponentToWorld = FTransform::Identity;
 }
 
+void AVREPawn::PostLoad()
+{
+	Super::PostLoad();
+	ResolveMeshComponentReference();
+}
+
+#if WITH_EDITOR
+void AVREPawn::PostCDOCompiled(const FPostCDOCompiledContext& Context)
+{
+	Super::PostCDOCompiled(Context);
+	ResolveMeshComponentReference();
+}
+#endif
+
 void AVREPawn::PostInitializeComponents()
 {
 	Super::PostInitializeComponents();
+	ResolveMeshComponentReference();
 	RegenerateOffsetComponentToWorld();
+}
+
+void AVREPawn::ResolveMeshComponentReference()
+{
+	// Some legacy Blueprint CDOs retain the native Mesh subobject but deserialize
+	// the reflected Mesh pointer as null. Native-component Details lookup requires
+	// that pointer to reference the matching default subobject.
+	if (!Mesh)
+	{
+		Mesh = Cast<USkeletalMeshComponent>(GetDefaultSubobjectByName(MeshComponentName));
+	}
+
+	if (Mesh)
+	{
+		Mesh->bEditableWhenInherited = true;
+	}
 }
 
 void AVREPawn::PossessedBy(AController* NewController)

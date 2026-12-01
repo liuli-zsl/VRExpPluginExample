@@ -2,6 +2,139 @@
 
 #include "HandTracking/VRExpHandPoseRuntimeUtils.h"
 
+FTransform FVRExpHandPoseRuntimeUtils::SanitizePoseComponentWorldTransform(const FTransform& ComponentWorldTransform)
+{
+	FTransform Result = ComponentWorldTransform;
+	const FVector ComponentScale = Result.GetScale3D();
+	Result.SetScale3D(FVector(
+		FMath::Abs(ComponentScale.X),
+		FMath::Abs(ComponentScale.Y),
+		FMath::Abs(ComponentScale.Z)));
+	Result.NormalizeRotation();
+	return Result;
+}
+
+FVRExpHandMirrorSettings FVRExpHandPoseRuntimeUtils::MakeRuntimeMirrorSettings(
+	const FVRExpHandPoseMirrorSettings& PoseMirrorSettings)
+{
+	FVRExpHandMirrorSettings Result;
+	Result.bEnableMirror = PoseMirrorSettings.bEnableMirror;
+	Result.bAutoMirrorByHandType = PoseMirrorSettings.bAutoMirrorByHandType;
+	Result.SourceMeshHandType = PoseMirrorSettings.SourceMeshHandType;
+	Result.MirrorAxis = PoseMirrorSettings.MirrorAxis;
+	Result.bMirrorBonePose = true;
+	Result.PoseMirrorFlipAxis = PoseMirrorSettings.PoseMirrorFlipAxis;
+	Result.bApplyWristBoneTransformWhenMirrored = PoseMirrorSettings.bApplyWristBoneTransformWhenMirrored;
+	return Result;
+}
+
+bool FVRExpHandPoseRuntimeUtils::ConvertWorldHandTrackingStateToComponentSpace(
+	const FVRExpHandPoseInputState& WorldSpaceState,
+	const FTransform& ComponentWorldTransform,
+	FVRExpHandPoseInputState& OutComponentSpaceState)
+{
+	OutComponentSpaceState = FVRExpHandPoseInputState();
+
+	EVRExpHandType HandType;
+	if (!ValidateHandTrackingState(WorldSpaceState, HandType))
+	{
+		return false;
+	}
+	(void)HandType;
+
+	FTransform SanitizedComponentWorldTransform = SanitizePoseComponentWorldTransform(ComponentWorldTransform);
+	if (!TryNormalizeTransform(SanitizedComponentWorldTransform))
+	{
+		return false;
+	}
+
+	OutComponentSpaceState = WorldSpaceState;
+	OutComponentSpaceState.HandKeyLocations.Reset(WorldSpaceState.HandKeyLocations.Num());
+	OutComponentSpaceState.HandKeyRotations.Reset(WorldSpaceState.HandKeyRotations.Num());
+
+	for (int32 KeypointIndex = 0; KeypointIndex < WorldSpaceState.HandKeyLocations.Num(); ++KeypointIndex)
+	{
+		FTransform WorldTransform(
+			WorldSpaceState.HandKeyRotations[KeypointIndex],
+			WorldSpaceState.HandKeyLocations[KeypointIndex],
+			FVector::OneVector);
+		if (!TryNormalizeTransform(WorldTransform))
+		{
+			OutComponentSpaceState = FVRExpHandPoseInputState();
+			return false;
+		}
+
+		FTransform ComponentTransform = WorldTransform.GetRelativeTransform(SanitizedComponentWorldTransform);
+		if (!TryNormalizeTransform(ComponentTransform))
+		{
+			OutComponentSpaceState = FVRExpHandPoseInputState();
+			return false;
+		}
+
+		OutComponentSpaceState.HandKeyLocations.Add(ComponentTransform.GetLocation());
+		OutComponentSpaceState.HandKeyRotations.Add(ComponentTransform.GetRotation());
+	}
+
+	return true;
+}
+
+bool FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+	const FVRExpHandPoseInputState& HandTrackingState,
+	EVRExpHandPoseInputSpace InputSpace,
+	const FTransform& ComponentWorldTransform,
+	TArray<FTransform>& OutWorldTransforms,
+	EVRExpHandType& OutHandType)
+{
+	OutWorldTransforms.Reset();
+	OutHandType = EVRExpHandType::HandLeft;
+	if (!ValidateHandTrackingState(HandTrackingState, OutHandType))
+	{
+		return false;
+	}
+
+	if (InputSpace != EVRExpHandPoseInputSpace::WorldSpace
+		&& InputSpace != EVRExpHandPoseInputSpace::ComponentSpace)
+	{
+		return false;
+	}
+
+	FTransform SanitizedComponentWorldTransform = SanitizePoseComponentWorldTransform(ComponentWorldTransform);
+	if (InputSpace == EVRExpHandPoseInputSpace::ComponentSpace
+		&& !TryNormalizeTransform(SanitizedComponentWorldTransform))
+	{
+		return false;
+	}
+
+	OutWorldTransforms.Reserve(HandTrackingState.HandKeyLocations.Num());
+	for (int32 KeypointIndex = 0; KeypointIndex < HandTrackingState.HandKeyLocations.Num(); ++KeypointIndex)
+	{
+		FTransform KeypointTransform(
+			HandTrackingState.HandKeyRotations[KeypointIndex],
+			HandTrackingState.HandKeyLocations[KeypointIndex],
+			FVector::OneVector);
+		if (!TryNormalizeTransform(KeypointTransform))
+		{
+			OutWorldTransforms.Reset();
+			return false;
+		}
+
+		if (InputSpace == EVRExpHandPoseInputSpace::ComponentSpace)
+		{
+			KeypointTransform *= SanitizedComponentWorldTransform;
+			KeypointTransform.SetScale3D(FVector::OneVector);
+			if (!TryNormalizeTransform(KeypointTransform))
+			{
+				OutWorldTransforms.Reset();
+				return false;
+			}
+		}
+
+		OutWorldTransforms.Add(KeypointTransform);
+	}
+
+	return true;
+}
+
 bool FVRExpHandPoseRuntimeUtils::SolveComponentSpacePose(
 	TConstArrayView<FTransform> WorldTransforms,
 	const FTransform& PoseComponentWorldTransform,
@@ -397,6 +530,36 @@ bool FVRExpHandPoseRuntimeUtils::TryBuildAxisCorrection(
 	const FQuat BoneBasisRotation = FRotationMatrix::MakeFromXZ(ForwardVector, UpVector).ToQuat();
 	OutAxisCorrection = BoneBasisRotation.Inverse().GetNormalized();
 	return true;
+}
+
+bool FVRExpHandPoseRuntimeUtils::ValidateHandTrackingState(
+	const FVRExpHandPoseInputState& HandTrackingState,
+	EVRExpHandType& OutHandType)
+{
+	if (!HandTrackingState.bValid || HandTrackingState.TrackingStatus != ETrackingStatus::Tracked)
+	{
+		return false;
+	}
+
+	switch (HandTrackingState.Hand)
+	{
+	case EControllerHand::Left:
+		OutHandType = EVRExpHandType::HandLeft;
+		break;
+	case EControllerHand::Right:
+		OutHandType = EVRExpHandType::HandRight;
+		break;
+	default:
+		return false;
+	}
+
+	if (HandTrackingState.HandKeyLocations.Num() != HandTrackingState.HandKeyRotations.Num())
+	{
+		return false;
+	}
+
+	const int32 WristIndex = GetHandKeypointIndex(EHandKeypoint::Wrist);
+	return HandTrackingState.HandKeyLocations.IsValidIndex(WristIndex);
 }
 
 bool FVRExpHandPoseRuntimeUtils::TryNormalizeTransform(FTransform& Transform)

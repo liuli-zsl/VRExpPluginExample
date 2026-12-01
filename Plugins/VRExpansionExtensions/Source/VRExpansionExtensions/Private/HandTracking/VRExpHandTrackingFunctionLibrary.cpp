@@ -2,6 +2,9 @@
 
 #include "HandTracking/VRExpHandTrackingFunctionLibrary.h"
 
+#include "Components/SkeletalMeshComponent.h"
+#include "HandTracking/VRExpHandPoseRuntimeUtils.h"
+
 #include "Camera/CameraComponent.h"
 #include "Components/SceneComponent.h"
 #include "Engine/Engine.h"
@@ -443,6 +446,29 @@ bool UVRExpHandTrackingFunctionLibrary::GetKeypointTransform(const FVRExpTracked
 
 	OutTransform = HandState.HandKeyTransforms[KeypointIndex];
 	return true;
+}
+
+FVRExpHandPoseInputState UVRExpHandTrackingFunctionLibrary::Conv_XRHandTrackingStateToVRExpHandPoseInputState(
+	const FXRHandTrackingState& HandTrackingState)
+{
+	return FVRExpHandPoseInputState(HandTrackingState);
+}
+
+bool UVRExpHandTrackingFunctionLibrary::ConvertXRHandTrackingStateToComponentSpace(
+	const FXRHandTrackingState& WorldSpaceState,
+	const USkeletalMeshComponent* TargetSkeletalMesh,
+	FVRExpHandPoseInputState& OutComponentSpaceState)
+{
+	if (!IsValid(TargetSkeletalMesh))
+	{
+		OutComponentSpaceState = FVRExpHandPoseInputState();
+		return false;
+	}
+
+	return FVRExpHandPoseRuntimeUtils::ConvertWorldHandTrackingStateToComponentSpace(
+		FVRExpHandPoseInputState(WorldSpaceState),
+		TargetSkeletalMesh->GetComponentTransform(),
+		OutComponentSpaceState);
 }
 
 bool UVRExpHandTrackingFunctionLibrary::GetTrackedHandKeypointPosition(const UObject* WorldContextObject, EVRExpHandType HandType, EVRExpHandTrackingSpace Space, EHandKeypoint HandKeypoint, FVector& OutPosition)

@@ -32,19 +32,6 @@ bool CopyTrackedHandSnapshot(
 	OutTransforms = MoveTemp(HandState.HandKeyTransforms);
 	return true;
 }
-
-FVRExpHandMirrorSettings MakeRuntimeMirrorSettings(const FVRExpHandPoseMirrorSettings& PoseMirrorSettings)
-{
-	FVRExpHandMirrorSettings Result;
-	Result.bEnableMirror = PoseMirrorSettings.bEnableMirror;
-	Result.bAutoMirrorByHandType = PoseMirrorSettings.bAutoMirrorByHandType;
-	Result.SourceMeshHandType = PoseMirrorSettings.SourceMeshHandType;
-	Result.MirrorAxis = PoseMirrorSettings.MirrorAxis;
-	Result.bMirrorBonePose = true;
-	Result.PoseMirrorFlipAxis = PoseMirrorSettings.PoseMirrorFlipAxis;
-	Result.bApplyWristBoneTransformWhenMirrored = PoseMirrorSettings.bApplyWristBoneTransformWhenMirrored;
-	return Result;
-}
 }
 
 FAnimNode_ApplyVRExpHandPose::FAnimNode_ApplyVRExpHandPose()
@@ -78,13 +65,8 @@ void FAnimNode_ApplyVRExpHandPose::PreUpdate(const UAnimInstance* InAnimInstance
 		return;
 	}
 
-	CachedMeshWorldTransform = SkeletalMeshComponent->GetComponentTransform();
-	const FVector MeshScale = CachedMeshWorldTransform.GetScale3D();
-	CachedMeshWorldTransform.SetScale3D(FVector(
-		FMath::Abs(MeshScale.X),
-		FMath::Abs(MeshScale.Y),
-		FMath::Abs(MeshScale.Z)));
-	CachedMeshWorldTransform.NormalizeRotation();
+	CachedMeshWorldTransform = FVRExpHandPoseRuntimeUtils::SanitizePoseComponentWorldTransform(
+		SkeletalMeshComponent->GetComponentTransform());
 	if (CachedMeshWorldTransform.ContainsNaN())
 	{
 		CachedMeshWorldTransform = FTransform::Identity;
@@ -138,5 +120,5 @@ void FAnimNode_ApplyVRExpHandPose::EvaluateSkeletalControl_AnyThread(
 		HandConfig.TransformApplicationMode,
 		HandConfig.bApplyWristBone,
 		HandConfig.ComponentRotationAdjustment,
-		MakeRuntimeMirrorSettings(HandConfig.PoseMirrorSettings));
+		FVRExpHandPoseRuntimeUtils::MakeRuntimeMirrorSettings(HandConfig.PoseMirrorSettings));
 }

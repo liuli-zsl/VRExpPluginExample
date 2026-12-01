@@ -33,6 +33,70 @@ enum class EVRExpHandPoseTransformApplicationMode : uint8
 	RotationAndAllLocations UMETA(DisplayName = "Rotation + All Locations"),
 };
 
+/** Coordinate space used by externally supplied hand-tracking keypoints. */
+UENUM(BlueprintType)
+enum class EVRExpHandPoseInputSpace : uint8
+{
+	WorldSpace UMETA(DisplayName = "World Space"),
+	ComponentSpace UMETA(DisplayName = "Component Space"),
+};
+
+/** Blueprint-editable hand-tracking data consumed by the external-state hand-pose node. */
+USTRUCT(BlueprintType)
+struct VREXPANSIONEXTENSIONS_API FVRExpHandPoseInputState
+{
+	GENERATED_BODY()
+
+	FVRExpHandPoseInputState()
+		: bValid(false)
+		, XRSpaceType(EXRSpaceType::UnrealWorldSpace)
+		, Hand(EControllerHand::Left)
+		, TrackingStatus(ETrackingStatus::NotTracked)
+	{
+	}
+
+	explicit FVRExpHandPoseInputState(const FXRHandTrackingState& XRState)
+		: bValid(XRState.bValid)
+		, DeviceName(XRState.DeviceName)
+		, ApplicationInstanceID(XRState.ApplicationInstanceID)
+		, XRSpaceType(XRState.XRSpaceType)
+		, Hand(XRState.Hand)
+		, TrackingStatus(XRState.TrackingStatus)
+		, HandKeyLocations(XRState.HandKeyLocations)
+		, HandKeyRotations(XRState.HandKeyRotations)
+		, HandKeyRadii(XRState.HandKeyRadii)
+	{
+	}
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	bool bValid;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	FName DeviceName;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	FGuid ApplicationInstanceID;
+
+	/** Copied metadata only. Apply VRExp Hand Pose From State uses InputSpace to interpret the keypoint arrays. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	EXRSpaceType XRSpaceType;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	EControllerHand Hand;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	ETrackingStatus TrackingStatus;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	TArray<FVector> HandKeyLocations;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	TArray<FQuat> HandKeyRotations;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "VRExp|HandTracking|Pose")
+	TArray<float> HandKeyRadii;
+};
+
 USTRUCT(BlueprintType)
 struct VREXPANSIONEXTENSIONS_API FVRExpHandBoneAxisSettings
 {

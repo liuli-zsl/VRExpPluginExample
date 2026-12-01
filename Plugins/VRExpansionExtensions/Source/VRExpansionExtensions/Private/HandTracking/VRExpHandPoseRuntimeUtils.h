@@ -9,6 +9,21 @@
 class FVRExpHandPoseRuntimeUtils final
 {
 public:
+	static FTransform SanitizePoseComponentWorldTransform(const FTransform& ComponentWorldTransform);
+	static FVRExpHandMirrorSettings MakeRuntimeMirrorSettings(const FVRExpHandPoseMirrorSettings& PoseMirrorSettings);
+
+	static bool ConvertWorldHandTrackingStateToComponentSpace(
+		const FVRExpHandPoseInputState& WorldSpaceState,
+		const FTransform& ComponentWorldTransform,
+		FVRExpHandPoseInputState& OutComponentSpaceState);
+
+	static bool BuildWorldTransformsFromHandTrackingState(
+		const FVRExpHandPoseInputState& HandTrackingState,
+		EVRExpHandPoseInputSpace InputSpace,
+		const FTransform& ComponentWorldTransform,
+		TArray<FTransform>& OutWorldTransforms,
+		EVRExpHandType& OutHandType);
+
 	static bool SolveComponentSpacePose(
 		TConstArrayView<FTransform> WorldTransforms,
 		const FTransform& PoseComponentWorldTransform,
@@ -47,5 +62,8 @@ public:
 		FQuat& OutAxisCorrection);
 
 private:
+	static bool ValidateHandTrackingState(
+		const FVRExpHandPoseInputState& HandTrackingState,
+		EVRExpHandType& OutHandType);
 	static bool TryNormalizeTransform(FTransform& Transform);
 };

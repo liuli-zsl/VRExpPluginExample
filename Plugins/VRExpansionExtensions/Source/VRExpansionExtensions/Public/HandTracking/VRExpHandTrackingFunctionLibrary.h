@@ -8,6 +8,7 @@
 #include "VRExpHandTrackingFunctionLibrary.generated.h"
 
 class UVRExpHandTrackingSubsystem;
+class USkeletalMeshComponent;
 
 UCLASS()
 class VREXPANSIONEXTENSIONS_API UVRExpHandTrackingFunctionLibrary : public UBlueprintFunctionLibrary
@@ -44,6 +45,22 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "VRExp|HandTracking")
 	static bool GetKeypointTransform(const FVRExpTrackedHandState& HandState, EHandKeypoint HandKeypoint, FTransform& OutTransform);
+
+	/** Converts the engine's read-only Blueprint struct into the editable state used by the pose node. */
+	UFUNCTION(BlueprintPure, Category = "VRExp|HandTracking|Pose",
+		meta = (DisplayName = "To VRExp Hand Pose Input State", CompactNodeTitle = "->", BlueprintAutocast, BlueprintThreadSafe))
+	static FVRExpHandPoseInputState Conv_XRHandTrackingStateToVRExpHandPoseInputState(
+		const FXRHandTrackingState& HandTrackingState);
+
+	/**
+	 * Converts world-space hand keypoints into the target skeletal mesh's component space.
+	 * State metadata, including XRSpaceType, is copied unchanged; consumers must explicitly select component-space input.
+	 */
+	UFUNCTION(BlueprintPure, Category = "VRExp|HandTracking|Pose", meta = (DisplayName = "Convert XR Hand Tracking State To Component Space"))
+	static bool ConvertXRHandTrackingStateToComponentSpace(
+		const FXRHandTrackingState& WorldSpaceState,
+		const USkeletalMeshComponent* TargetSkeletalMesh,
+		FVRExpHandPoseInputState& OutComponentSpaceState);
 
 	UFUNCTION(BlueprintPure, Category = "VRExp|HandTracking", meta = (WorldContext = "WorldContextObject"))
 	static bool GetTrackedHandKeypointPosition(const UObject* WorldContextObject, EVRExpHandType HandType, EVRExpHandTrackingSpace Space, EHandKeypoint HandKeypoint, FVector& OutPosition);

@@ -3,8 +3,10 @@
 #include "Misc/AutomationTest.h"
 
 #include "HandTracking/AnimNode_ApplyVRExpHandPose.h"
+#include "HandTracking/AnimNode_ApplyVRExpHandPoseFromState.h"
 #include "HandTracking/VRExpHandPoseAnimNodeRuntime.h"
 #include "HandTracking/VRExpHandPoseRuntimeUtils.h"
+#include "HandTracking/VRExpHandTrackingFunctionLibrary.h"
 
 namespace
 {
@@ -18,6 +20,23 @@ TArray<FTransform> MakeIdentityHandTransforms()
 	TArray<FTransform> Transforms;
 	Transforms.Init(FTransform::Identity, EHandKeypointCount);
 	return Transforms;
+}
+
+FXRHandTrackingState MakeTrackedXRHandState(EControllerHand Hand = EControllerHand::Left)
+{
+	FXRHandTrackingState State;
+	State.bValid = true;
+	State.Hand = Hand;
+	State.TrackingStatus = ETrackingStatus::Tracked;
+	State.HandKeyLocations.Init(FVector::ZeroVector, EHandKeypointCount);
+	State.HandKeyRotations.Init(FQuat::Identity, EHandKeypointCount);
+	State.HandKeyRadii.Init(1.0f, EHandKeypointCount);
+	return State;
+}
+
+FVRExpHandPoseInputState MakeTrackedHandPoseInputState(EControllerHand Hand = EControllerHand::Left)
+{
+	return FVRExpHandPoseInputState(MakeTrackedXRHandState(Hand));
 }
 }
 
@@ -33,6 +52,281 @@ bool FVRExpHandPoseRuntimeDefaultsTest::RunTest(const FString& Parameters)
 	TestFalse(TEXT("The supplied config leaves the wrist pose to the owner by default"), Node.HandConfig.bApplyWristBone);
 	TestEqual(TEXT("The supplied config only applies rotations by default"), Node.HandConfig.TransformApplicationMode, EVRExpHandPoseTransformApplicationMode::RotationOnly);
 	TestEqual(TEXT("The supplied config exposes every hand keypoint"), Node.HandConfig.BoneMappings.Num(), EHandKeypointCount);
+
+	const FAnimNode_ApplyVRExpHandPoseFromState ExternalStateNode;
+	TestEqual(TEXT("The external-state node defaults to world-space input"), ExternalStateNode.InputSpace, EVRExpHandPoseInputSpace::WorldSpace);
+	TestFalse(TEXT("The external-state node defaults to invalid tracking data"), ExternalStateNode.HandTrackingState.bValid);
+	TestEqual(TEXT("The external-state node uses the same hand configuration defaults"), ExternalStateNode.HandConfig.BoneMappings.Num(), EHandKeypointCount);
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FVRExpHandPoseExternalStateSpaceConversionTest,
+	"VRExpansionExtensions.HandTracking.AnimNode.ExternalStateSpaceConversion",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVRExpHandPoseExternalStateSpaceConversionTest::RunTest(const FString& Parameters)
+{
+	const FTransform ComponentWorldTransform(
+		FRotator(12.0f, 35.0f, -8.0f).Quaternion(),
+		FVector(100.0f, -40.0f, 25.0f),
+		FVector(-2.0f, 2.0f, 2.0f));
+	const FTransform SanitizedComponentWorldTransform =
+		FVRExpHandPoseRuntimeUtils::SanitizePoseComponentWorldTransform(ComponentWorldTransform);
+
+	FXRHandTrackingState WorldState = MakeTrackedXRHandState(EControllerHand::Right);
+	WorldState.DeviceName = TEXT("VRExpHandPoseTestDevice");
+	WorldState.ApplicationInstanceID = FGuid(1, 2, 3, 4);
+	WorldState.XRSpaceType = EXRSpaceType::XRTrackingSpace;
+	TArray<FTransform> ExpectedComponentTransforms;
+	ExpectedComponentTransforms.Reserve(EHandKeypointCount);
+	for (int32 KeypointIndex = 0; KeypointIndex < EHandKeypointCount; ++KeypointIndex)
+	{
+		const FTransform ComponentTransform(
+			FRotator(
+				static_cast<float>(KeypointIndex % 7),
+				static_cast<float>(KeypointIndex * 3),
+				static_cast<float>(-(KeypointIndex % 5))).Quaternion(),
+			FVector(
+				static_cast<float>(KeypointIndex * 2),
+				static_cast<float>(KeypointIndex - 4),
+				static_cast<float>(KeypointIndex % 3)),
+			FVector::OneVector);
+		const FTransform WorldTransform = ComponentTransform * SanitizedComponentWorldTransform;
+		ExpectedComponentTransforms.Add(ComponentTransform);
+		WorldState.HandKeyLocations[KeypointIndex] = WorldTransform.GetLocation();
+		WorldState.HandKeyRotations[KeypointIndex] = WorldTransform.GetRotation();
+	}
+
+	const FVRExpHandPoseInputState AutocastState =
+		UVRExpHandTrackingFunctionLibrary::Conv_XRHandTrackingStateToVRExpHandPoseInputState(WorldState);
+	TestEqual(TEXT("The Blueprint autocast preserves the source hand"), AutocastState.Hand, EControllerHand::Right);
+	TestTrue(TEXT("The Blueprint autocast preserves keypoint locations"), AutocastState.HandKeyLocations == WorldState.HandKeyLocations);
+
+	FVRExpHandPoseInputState ComponentState;
+	TestTrue(
+		TEXT("A valid world-space state converts into component space"),
+		FVRExpHandPoseRuntimeUtils::ConvertWorldHandTrackingStateToComponentSpace(
+			FVRExpHandPoseInputState(WorldState),
+			ComponentWorldTransform,
+			ComponentState));
+	TestTrue(TEXT("Conversion preserves the valid-state flag"), ComponentState.bValid);
+	TestEqual(TEXT("Conversion preserves the device name"), ComponentState.DeviceName, WorldState.DeviceName);
+	TestTrue(TEXT("Conversion preserves the application instance ID"), ComponentState.ApplicationInstanceID == WorldState.ApplicationInstanceID);
+	TestEqual(TEXT("Conversion preserves XRSpaceType metadata"), ComponentState.XRSpaceType, WorldState.XRSpaceType);
+	TestEqual(TEXT("Conversion preserves the source hand"), ComponentState.Hand, EControllerHand::Right);
+	TestEqual(TEXT("Conversion preserves tracking status"), ComponentState.TrackingStatus, ETrackingStatus::Tracked);
+	TestTrue(TEXT("Conversion preserves radii"), ComponentState.HandKeyRadii == WorldState.HandKeyRadii);
+
+	for (int32 KeypointIndex = 0; KeypointIndex < EHandKeypointCount; ++KeypointIndex)
+	{
+		const FTransform ConvertedTransform(
+			ComponentState.HandKeyRotations[KeypointIndex],
+			ComponentState.HandKeyLocations[KeypointIndex],
+			FVector::OneVector);
+		TestTrue(
+			*FString::Printf(TEXT("Keypoint %d converts to the expected component transform"), KeypointIndex),
+			ConvertedTransform.Equals(ExpectedComponentTransforms[KeypointIndex], KINDA_SMALL_NUMBER));
+		TestTrue(
+			*FString::Printf(TEXT("Keypoint %d rotation is normalized"), KeypointIndex),
+			ComponentState.HandKeyRotations[KeypointIndex].IsNormalized());
+	}
+
+	TArray<FTransform> DirectWorldTransforms;
+	TArray<FTransform> ReconstructedWorldTransforms;
+	EVRExpHandType DirectHandType;
+	EVRExpHandType ReconstructedHandType;
+	TestTrue(
+		TEXT("The node accepts the original state as world-space input"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			FVRExpHandPoseInputState(WorldState),
+			EVRExpHandPoseInputSpace::WorldSpace,
+			ComponentWorldTransform,
+			DirectWorldTransforms,
+			DirectHandType));
+	TestTrue(
+		TEXT("The node reconstructs world transforms from component-space input"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			ComponentState,
+			EVRExpHandPoseInputSpace::ComponentSpace,
+			ComponentWorldTransform,
+			ReconstructedWorldTransforms,
+			ReconstructedHandType));
+	TestEqual(TEXT("Both paths derive the right hand"), DirectHandType, ReconstructedHandType);
+	TestEqual(TEXT("Both paths produce the same number of transforms"), DirectWorldTransforms.Num(), ReconstructedWorldTransforms.Num());
+	for (int32 KeypointIndex = 0; KeypointIndex < DirectWorldTransforms.Num(); ++KeypointIndex)
+	{
+		TestTrue(
+			*FString::Printf(TEXT("World and component input paths agree for keypoint %d"), KeypointIndex),
+			DirectWorldTransforms[KeypointIndex].Equals(ReconstructedWorldTransforms[KeypointIndex], KINDA_SMALL_NUMBER));
+	}
+
+	TArray<FTransform> CurrentComponentTransforms;
+	CurrentComponentTransforms.Add(FTransform::Identity);
+	CurrentComponentTransforms.Add(FTransform(FQuat::Identity, FVector(10.0f, 0.0f, 0.0f)));
+
+	TArray<FVRExpResolvedHandBoneMapping> Mappings;
+	FVRExpResolvedHandBoneMapping& WristMapping = Mappings.AddDefaulted_GetRef();
+	WristMapping.HandKeypoint = EHandKeypoint::Wrist;
+	WristMapping.BoneIndex = 0;
+	WristMapping.ParentIndex = INDEX_NONE;
+	FVRExpResolvedHandBoneMapping& ChildMapping = Mappings.AddDefaulted_GetRef();
+	ChildMapping.HandKeypoint = EHandKeypoint::IndexProximal;
+	ChildMapping.BoneIndex = 1;
+	ChildMapping.ParentIndex = 0;
+
+	TArray<FVRExpSolvedHandBoneTransform> DirectSolvedTransforms;
+	TArray<FVRExpSolvedHandBoneTransform> ReconstructedSolvedTransforms;
+	TestTrue(
+		TEXT("World-space input solves successfully"),
+		FVRExpHandPoseRuntimeUtils::SolveComponentSpacePose(
+			DirectWorldTransforms,
+			SanitizedComponentWorldTransform,
+			CurrentComponentTransforms,
+			Mappings,
+			false,
+			false,
+			EVRExpHandMirrorAxis::Y,
+			EVRExpHandMirrorAxis::Y,
+			DirectSolvedTransforms));
+	TestTrue(
+		TEXT("Converted component-space input solves successfully"),
+		FVRExpHandPoseRuntimeUtils::SolveComponentSpacePose(
+			ReconstructedWorldTransforms,
+			SanitizedComponentWorldTransform,
+			CurrentComponentTransforms,
+			Mappings,
+			false,
+			false,
+			EVRExpHandMirrorAxis::Y,
+			EVRExpHandMirrorAxis::Y,
+			ReconstructedSolvedTransforms));
+	TestEqual(TEXT("Both input paths solve the same number of bones"), DirectSolvedTransforms.Num(), ReconstructedSolvedTransforms.Num());
+	for (int32 SolvedIndex = 0; SolvedIndex < DirectSolvedTransforms.Num(); ++SolvedIndex)
+	{
+		TestTrue(
+			*FString::Printf(TEXT("Both input paths solve the same bone transform %d"), SolvedIndex),
+			DirectSolvedTransforms[SolvedIndex].ComponentTransform.Equals(
+				ReconstructedSolvedTransforms[SolvedIndex].ComponentTransform,
+				KINDA_SMALL_NUMBER));
+	}
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FVRExpHandPoseExternalStateValidationTest,
+	"VRExpansionExtensions.HandTracking.AnimNode.ExternalStateValidation",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FVRExpHandPoseExternalStateValidationTest::RunTest(const FString& Parameters)
+{
+	TArray<FTransform> WorldTransforms;
+	EVRExpHandType HandType;
+	FVRExpHandPoseInputState State;
+
+	TestFalse(
+		TEXT("An invalid state is rejected"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+
+	State = MakeTrackedHandPoseInputState(EControllerHand::Left);
+	TestTrue(
+		TEXT("A tracked left-hand state is accepted"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+	TestEqual(TEXT("A left-hand state derives the left runtime hand type"), HandType, EVRExpHandType::HandLeft);
+
+	State = MakeTrackedHandPoseInputState();
+	State.TrackingStatus = ETrackingStatus::NotTracked;
+	TestFalse(
+		TEXT("A state that is no longer tracked is rejected"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+
+	State = MakeTrackedHandPoseInputState(EControllerHand::AnyHand);
+	TestFalse(
+		TEXT("A non-left-or-right hand is rejected"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+
+	State = MakeTrackedHandPoseInputState();
+	State.HandKeyRotations.Pop();
+	TestFalse(
+		TEXT("Mismatched position and rotation arrays are rejected"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+
+	State = MakeTrackedHandPoseInputState();
+	State.HandKeyLocations.SetNum(FVRExpHandPoseRuntimeUtils::GetHandKeypointIndex(EHandKeypoint::Wrist));
+	State.HandKeyRotations.SetNum(State.HandKeyLocations.Num());
+	TestFalse(
+		TEXT("A state without a wrist keypoint is rejected"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+
+	State = MakeTrackedHandPoseInputState();
+	State.HandKeyLocations[0].X = NAN;
+	TestFalse(
+		TEXT("A state containing NaN is rejected without stale output"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			EVRExpHandPoseInputSpace::WorldSpace,
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+	TestTrue(TEXT("Rejected state leaves no world transforms"), WorldTransforms.IsEmpty());
+
+	State = MakeTrackedHandPoseInputState();
+	TestFalse(
+		TEXT("An unknown input-space value is rejected"),
+		FVRExpHandPoseRuntimeUtils::BuildWorldTransformsFromHandTrackingState(
+			State,
+			static_cast<EVRExpHandPoseInputSpace>(255),
+			FTransform::Identity,
+			WorldTransforms,
+			HandType));
+
+	FVRExpHandPoseInputState ConvertedState;
+	TestFalse(
+		TEXT("The Blueprint conversion wrapper rejects a null skeletal mesh"),
+		UVRExpHandTrackingFunctionLibrary::ConvertXRHandTrackingStateToComponentSpace(
+			MakeTrackedXRHandState(),
+			nullptr,
+			ConvertedState));
+	TestFalse(TEXT("A failed conversion returns invalid output"), ConvertedState.bValid);
+
+	FTransform InvalidComponentTransform = FTransform::Identity;
+	InvalidComponentTransform.SetLocation(FVector(NAN, 0.0f, 0.0f));
+	TestFalse(
+		TEXT("A conversion with an invalid component transform is rejected"),
+		FVRExpHandPoseRuntimeUtils::ConvertWorldHandTrackingStateToComponentSpace(
+			MakeTrackedHandPoseInputState(),
+			InvalidComponentTransform,
+			ConvertedState));
 	return true;
 }
 
